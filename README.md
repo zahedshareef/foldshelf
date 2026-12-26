@@ -1,0 +1,47 @@
+# FoldShelf 0.4.1
+An original desktop corner shelf inspired by the idea of folding a desktop corner. macOS and Windows share the same Electron codebase. It is a prototype, not an App Store or Microsoft Store publication.
+
+Click or drag the folded corner inward or press **Ctrl/Command + Shift + Space**. Drop a file or folder into the shelf (or use the + and folder buttons). Search pins, open them, reveal them in the file manager, move a pin up, or unpin it. Unpinning removes only a saved reference, never the file. Use the gear to select a corner or quit; tray icon can move to another display. Drag a pin by its name or icon into Finder, Explorer or a compatible application using the native OS drag operation. The destination and OS decide whether an operation copies or moves the original, just like a drag from a file manager; test with disposable files first. The optional auto-fold setting collapses the shelf after switching apps, without interrupting native file pickers. Existing v0.1 and v0.2 pin data is migrated into Personal without losing paths or preferences. The app keeps only local path references in its per-user application data. It does not upload files, watch folders, copy originals, or set itself to launch at login.
+
+## v0.4.1 reference-inspired visual redesign
+
+The white rounded window has external pastel index tabs, a glossy vector artwork header with the search and filters inside it, compact content controls, and expandable clipboard cards. No new data access or clipboard behavior was added.
+
+## v0.4 Clipboard and visual refresh
+
+- Colorful vertical shelf tabs, Paper/Night themes, four geometric header backdrops, and a type filter. Global search finds both saved file references and snippets by name, text, or tag.
+- Click **Clips** then **Read clipboard** to read the text currently on the clipboard into a review form. Click Save snippet to keep it. Or use Write snippet to type/paste manually. No background clipboard polling, capture on startup, automatic paste, or tracking of other apps. Reading/canceling does not save.
+- Saved text, URLs, email strings, hex colors and code are displayed as plain text, never evaluated or fetched. Copy a whole snippet or an individual line. Clip titles, tags, and shelf selection are editable; removing a clip never modifies its original document or clipboard.
+- The snippet database is separately protected at rest using Electron safeStorage (macOS Keychain or Windows DPAPI). Saving is unavailable if the OS encryption provider is unavailable. A locked/corrupt encrypted file is not overwritten. This is not a password vault: avoid saving credentials or sensitive work data. Ordinary file path references remain local JSON, as in earlier releases.
+- In Settings, optionally enable **Shortcut opens near cursor**. Ctrl/Command + Shift + Space then opens near the pointer within its monitor work area; closing returns to the desktop corner.
+- Physical Mac/Windows device testing is still required for secure-storage unlock, native drag-and-drop, actual file thumbnails, window positioning and memory measurements. Not notarized.
+
+## Workspace organizer (v0.3)
+
+- Personal, Work, Projects shelves are ready to use; create, rename and customize up to 20 shelves.
+- The top search box always searches all shelves, including by shelf name and file path.
+- Drag the six-dot handle to reorder a pin before another pin, or onto a different shelf tab to move its reference. Use the pin's name or icon for native desktop drag-out instead. The handle can also be clicked to move a pin up within its shelf. Pin customization also provides a keyboard-accessible destination selector.
+- Recent shows pins opened or revealed through FoldShelf, locally ordered by last use. It is not a scan of system activity.
+- Images use OS thumbnail generation where supported, and other files use OS icons; choose a custom icon and color instead if desired. Shelf icons and colors are customizable. Previews are generated locally only for pinned items, with a bounded in-memory cache and no upload.
+- Removing a custom shelf moves its pins back to Personal; no original file is deleted. The Personal shelf cannot be removed.
+- Native drag-out, actual OS thumbnails, auto-fold and hardware performance still require a real Mac/Windows device test.
+
+## Run from source (macOS or Windows)
+Install Node.js 24 LTS, extract this folder, then in the project directory:
+
+```sh
+npm ci
+npm test
+npm start
+```
+
+On Windows, PowerShell or Command Prompt can run these commands. macOS packaging may require a local build and Gatekeeper approval before distribution; no notarization or signing claims are made. On both platforms, verify the corner and tray, native file/folder dialogs, drag-and-drop, open/reveal, search, remove without deleting originals, restart persistence, display changes, and keyboard shortcut (which may conflict with an existing global shortcut). Release packages can be built locally with `npm run package`. Native desktop environment is required for actual run. Some OS security prompts or window manager behavior may differ; this is not a modification of the actual wallpaper or desktop files.
+
+## Architecture
+Main process holds references and handles the native window, file pickers, open/reveal and persistence; preload exposes a narrow validated bridge; renderer has isolated context, no Node access and a local-only CSP. Unit tests exercise persistence, deduplication, geometry and non-destructive pin removal. Native drag-out uses Electron webContents.startDrag with a validated pin ID. The actual destination behavior must be tested on physical Mac and Windows. Electron packages its own Chromium runtime, which is larger than a native platform-specific utility. This is a pragmatic first iteration for both Mac and Windows; native builds can be considered after validating interaction.
+
+## Portable preview packages
+- Windows 64-bit: extract the entire Windows ZIP, open the `FoldShelf-win32-x64` folder and run `FoldShelf.exe`. Keep the companion files next to it.
+- Apple silicon (M1 and later): extract the macOS ZIP and open `FoldShelf.app`. This preview was built on Linux, not notarized or developer-signed. If macOS refuses the preview, use the source commands above to build/run on your Mac rather than disabling security protections. Intel Mac: run from source, or package `--platform=darwin --arch=x64` on your Mac.
+
+Source also contains a starter GitHub Actions matrix to package on native macOS/Windows runners. It has not been run and does not sign or notarize releases.
