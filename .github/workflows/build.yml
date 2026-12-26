@@ -1,0 +1,37 @@
+name: Desktop packages
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+            arch: x64
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-packager . FoldShelf --platform=${{ matrix.platform }} --arch=${{ matrix.arch }} --out=dist --overwrite --ignore="^/(dist|tests|README.md|package-lock.json|.github)$"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: FoldShelf-Windows-x64
+          path: dist/FoldShelf-win32-x64/
+      - if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent dist/FoldShelf-darwin-arm64/FoldShelf.app dist/FoldShelf-macOS-arm64.zip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: FoldShelf-macOS-arm64
+          path: dist/FoldShelf-macOS-arm64.zip

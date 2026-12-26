@@ -1,0 +1,16 @@
+// Explicitly saved text snippets. No polling, no network, no clipboard access here.
+const fs=require('node:fs'),{randomUUID}=require('node:crypto'),{save}=require('./store.cjs');
+const MAX_TEXT=32000,MAX_ITEMS=300;
+const textValue=s=>{if(typeof s!=='string'||!s.trim())throw Error('Enter some text');if(s.length>MAX_TEXT)throw Error('Maximum 32,000 characters per snippet');return s;};
+const titleValue=s=>typeof s==='string'?s.trim().slice(0,100):'';
+function tagsValue(x){return Array.isArray(x)?[...new Set(x.filter(t=>typeof t==='string').map(t=>t.trim().slice(0,32)).filter(Boolean))].slice(0,12):[];}
+function kind(text){const t=text.trim();if(/^https?:\/\/[^\s]+$/i.test(t))return 'link';if(/^#(?:[a-f0-9]{3}|[a-f0-9]{6}|[a-f0-9]{8})$/i.test(t))return 'color';if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t))return 'email';if(/^(?:git|npm|pnpm|yarn|docker|kubectl|terraform|dotnet|cargo|pip|python|node|SELECT)\s/i.test(t))return 'code';if(t.includes('\n')&&/(function\s|const\s|class\s|import\s|SELECT\s|^\s*[{}]|=>)/m.test(t))return 'code';return 'text';}
+function listValue(raw){if(!Array.isArray(raw))throw Error('Invalid snippet store');const ids=new Set();return raw.slice(0,MAX_ITEMS).map(x=>{if(!x||typeof x.id!=='string'||ids.has(x.id))throw Error('Invalid snippet ID');ids.add(x.id);return {id:x.id,text:textValue(x.text),title:titleValue(x.title),tags:tagsValue(x.tags),shelfId:typeof x.shelfId==='string'?x.shelfId:'personal',createdAt:Number.isFinite(x.createdAt)?x.createdAt:0,lastUsed:Number.isFinite(x.lastUsed)?x.lastUsed:0}});}
+function load(file,crypto){try{const data=JSON.parse(fs.readFileSync(file,'utf8'));if(!crypto.isEncryptionAvailable())throw Error('Secure storage unavailable');if(data.version!==1||typeof data.encrypted!=='string')throw Error('Invalid snippet store');return listValue(JSON.parse(crypto.decryptString(Buffer.from(data.encrypted,'base64'))));}catch(e){if(e.code==='ENOENT')return [];throw Error('Saved snippets could not be unlocked. Nothing was changed.',{cause:e})}}
+function persist(file,clips,crypto){if(!crypto.isEncryptionAvailable())throw Error('Secure storage is unavailable; snippets cannot be saved');const encrypted=crypto.encryptString(JSON.stringify(listValue(clips))).toString('base64');save(file,{version:1,encrypted});}
+function upsert(clips,data,shelves){const text=textValue(data?.text),title=titleValue(data?.title),tags=tagsValue(data?.tags);const shelfId=data?.shelfId;if(!shelves.some(s=>s.id===shelfId))throw Error('Shelf not found');if(data.id){const found=clips.find(x=>x.id===data.id);if(!found)throw Error('Snippet not found');return clips.map(x=>x.id===data.id?{...x,text,title,tags,shelfId}:x)}if(clips.length>=MAX_ITEMS)throw Error('Snippet limit reached (300)');return [{id:randomUUID(),text,title,tags,shelfId,createdAt:Date.now(),lastUsed:0},...clips];}
+function remove(clips,id){return clips.filter(x=>x.id!==id)}
+function find(clips,id){const c=clips.find(x=>x.id===id);if(!c)throw Error('Snippet not found');return c}
+function markUsed(clips,id){find(clips,id);return clips.map(c=>c.id===id?{...c,lastUsed:Date.now()}:c)}
+function relocate(clips,shelfId){return clips.map(c=>c.shelfId===shelfId?{...c,shelfId:'personal'}:c)}
+module.exports={kind,load,persist,upsert,remove,find,markUsed,relocate,MAX_TEXT};
