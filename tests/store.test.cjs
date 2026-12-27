@@ -16,3 +16,65 @@ test('shelf migration, cross-shelf move, reorder and recents retain original ref
  st=S.createShelf(st,{name:'Design',color:'blue',icon:'book'});const id=st.activeShelf;assert.equal(st.shelves.find(x=>x.id===id).name,'Design');
  st=S.editShelf(st,id,{name:'Design studio',color:'rose'});assert.equal(st.shelves.find(x=>x.id===id).name,'Design studio');assert.throws(()=>S.createShelf(st,{name:'work'}));
 });
+
+test('damaged stores preserve exact bytes and never replace existing recovery files', t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fold-recovery-'));
+ t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+ const file = path.join(dir,'shelf.json');
+ const base = S.pin(S.defaults(),[dir]).state;
+ const pin = base.items[0];
+ for (const bad of [null, pin, {...pin,id:'other',path:'relative'}, {...pin,id:'other',kind:'unknown'}]) {
+  const bytes = Buffer.from(JSON.stringify({...base,items:[pin,bad]},null,2));
+  fs.writeFileSync(file,bytes);
+  assert.throws(() => S.load(file), error => {
+   assert.deepEqual(error.recovered.items,[pin]);
+   return /read-only/.test(error.message);
+  });
+  const copies = fs.readdirSync(dir).filter(name => name.startsWith('shelf.json.recovery-'));
+  const copy = copies.find(name => fs.readFileSync(path.join(dir,name)).equals(bytes));
+  assert.ok(copy);
+  assert.throws(() => S.load(file),/Recovery copy/);
+  assert.equal(fs.readdirSync(dir).length,copies.length+1);
+  fs.writeFileSync(path.join(dir,copy),'earlier backup');
+  assert.throws(() => S.load(file),/Could not create/);
+  assert.equal(fs.readFileSync(path.join(dir,copy),'utf8'),'earlier backup');
+  assert.deepEqual(fs.readFileSync(file),bytes);
+ }
+});
+
+test('legacy files migrate while unsupported versions and broken shelf links fail closed', t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(),'fold-format-'));
+ t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+ const file = path.join(dir,'shelf.json');
+ const pin = {id:'old',path:dir,kind:'folder'};
+ for (const version of [undefined,1,2]) {
+  S.save(file,{version,items:[pin]});
+  assert.equal(S.load(file).items[0].shelfId,'personal');
+ }
+ const base = S.defaults();
+ for (const store of [{...base,version:4},{...base,version:null},{...base,shelves:[null]},
+  {...base,items:[{...pin,shelfId:'missing'}]}]) {
+  S.save(file,store);
+  assert.throws(() => S.load(file),/read-only/);
+ }
+});
+
+test('a partial recovery write can be retried on restart', t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(),'fold-retry-'));
+ t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+ const file = path.join(dir,'shelf.json');
+ const original = Buffer.from([0xff,0x00,0x7b]);
+ fs.writeFileSync(file,original);
+ const write = fs.writeFileSync;
+ const fault = t.mock.method(fs,'writeFileSync',(target,data,options) => {
+  write(target,data.subarray(0,1),options);
+  throw Error('Disk full');
+ });
+ assert.throws(() => S.load(file),/Could not create/);
+ fault.mock.restore();
+ assert.deepEqual(fs.readdirSync(dir),['shelf.json']);
+ assert.throws(() => S.load(file),/Recovery copy/);
+ const backup = fs.readdirSync(dir).find(name => name.includes('.recovery-'));
+ assert.deepEqual(fs.readFileSync(path.join(dir,backup)),original);
+ assert.deepEqual(fs.readFileSync(file),original);
+});

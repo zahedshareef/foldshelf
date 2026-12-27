@@ -1,7 +1,13 @@
-# FoldShelf 0.4.1
+# FoldShelf 0.4.2
 An original desktop corner shelf inspired by the idea of folding a desktop corner. macOS and Windows share the same Electron codebase. It is a prototype, not an App Store or Microsoft Store publication.
 
 Click or drag the folded corner inward or press **Ctrl/Command + Shift + Space**. Drop a file or folder into the shelf (or use the + and folder buttons). Search pins, open them, reveal them in the file manager, move a pin up, or unpin it. Unpinning removes only a saved reference, never the file. Use the gear to select a corner or quit; tray icon can move to another display. Drag a pin by its name or icon into Finder, Explorer or a compatible application using the native OS drag operation. The destination and OS decide whether an operation copies or moves the original, just like a drag from a file manager; test with disposable files first. The optional auto-fold setting collapses the shelf after switching apps, without interrupting native file pickers. Existing v0.1 and v0.2 pin data is migrated into Personal without losing paths or preferences. The app keeps only local path references in its per-user application data. It does not upload files, watch folders, copy originals, or set itself to launch at login.
+
+## v0.4.2 recovery and shortcuts
+
+- Damaged or unsupported shelf data opens read-only. For known formats, you can browse valid pins. FoldShelf attempts to keep an exact copy named `shelf.json.recovery-…` beside the original in the application data folder.
+- Removing a shelf with snippets creates a temporary encrypted recovery record. If interrupted, restart with secure storage available. Keep `shelf.json`, `clips.encrypted.json` and `clips.encrypted.json.removal` together until recovery finishes.
+- If another app has the shortcut, use the folded corner or choose **Open / close shelf** from the menu bar or system tray. Restart FoldShelf to retry registration.
 
 ## v0.4.1 reference-inspired visual redesign
 
@@ -41,7 +47,10 @@ On Windows, PowerShell or Command Prompt can run these commands. macOS packaging
 Main process holds references and handles the native window, file pickers, open/reveal and persistence; preload exposes a narrow validated bridge; renderer has isolated context, no Node access and a local-only CSP. Unit tests exercise persistence, deduplication, geometry and non-destructive pin removal. Native drag-out uses Electron webContents.startDrag with a validated pin ID. The actual destination behavior must be tested on physical Mac and Windows. Electron packages its own Chromium runtime, which is larger than a native platform-specific utility. This is a pragmatic first iteration for both Mac and Windows; native builds can be considered after validating interaction.
 
 ## Portable preview packages
-- Windows 64-bit: extract the entire Windows ZIP, open the `FoldShelf-win32-x64` folder and run `FoldShelf.exe`. Keep the companion files next to it.
-- Apple silicon (M1 and later): extract the macOS ZIP and open `FoldShelf.app`. This preview was built on Linux, not notarized or developer-signed. If macOS refuses the preview, use the source commands above to build/run on your Mac rather than disabling security protections. Intel Mac: run from source, or package `--platform=darwin --arch=x64` on your Mac.
 
-Source also contains a starter GitHub Actions matrix to package on native macOS/Windows runners. It has not been run and does not sign or notarize releases.
+Download the [latest published release](https://github.com/zahedshareef/foldshelf/releases/latest) and compare the ZIP checksum with SHA256SUMS.txt.
+
+- Windows x64 — extract the entire ZIP into a folder and run FoldShelf.exe alongside its companion files.
+- Apple silicon — extract the macOS ZIP and open FoldShelf.app. If macOS blocks it, run from source without disabling security protections. Intel Mac users can run from source.
+
+[Desktop CI](https://github.com/zahedshareef/foldshelf/actions/workflows/build.yml) tests and packages pushes on Windows and macOS. The workflow does not sign or notarize releases. See the [roadmap](docs/ROADMAP.md) for remaining device checks and planned fixes.

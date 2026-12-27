@@ -1,4 +1,4 @@
-const fs=require('node:fs'); const path=require('node:path'); const {randomUUID}=require('node:crypto');
+const fs=require('node:fs'); const path=require('node:path'); const {randomUUID,createHash}=require('node:crypto');
 const CORNERS=['bottom-right','bottom-left','top-right','top-left'];
 const COLORS=['sage','blue','amber','rose','violet','slate'];
 const ICONS=['folder','briefcase','home','star','book','code','file','image','music'];
@@ -8,13 +8,65 @@ function equivalent(a,b,platform=process.platform){return platform==='win32'?a.t
 const nameFor=x=>typeof x==='string'?x.trim().slice(0,32):'';
 function validate(raw){
  if(!raw||!Array.isArray(raw.items))throw Error('Invalid shelf data');
- const seen=new Set();const shelves=Array.isArray(raw.shelves)?raw.shelves.filter(x=>x&&typeof x.id==='string'&&x.id.length<=100&&nameFor(x.name)&&!['all','recent'].includes(x.id)&&!seen.has(x.id)&&(seen.add(x.id),true)).map(x=>({id:x.id,name:nameFor(x.name),color:COLORS.includes(x.color)?x.color:'sage',icon:ICONS.includes(x.icon)?x.icon:'folder'})):initialShelves();
+ const seen=new Set();const shelves=Array.isArray(raw.shelves)?raw.shelves.filter(x=>x&&typeof x.id==='string'&&x.id.trim()&&x.id.length<=100&&nameFor(x.name)&&!['all','recent'].includes(x.id)&&!seen.has(x.id)&&(seen.add(x.id),true)).map(x=>({id:x.id,name:nameFor(x.name),color:COLORS.includes(x.color)?x.color:'sage',icon:ICONS.includes(x.icon)?x.icon:'folder'})):initialShelves();
  if(!shelves.some(x=>x.id==='personal'))shelves.unshift(initialShelves()[0]);
  const ids=new Set(shelves.map(x=>x.id)),pinIds=new Set();
- const items=raw.items.filter(x=>x&&typeof x.id==='string'&&!pinIds.has(x.id)&&typeof x.path==='string'&&path.isAbsolute(x.path)&&['file','folder'].includes(x.kind)&&(pinIds.add(x.id),true)).map(x=>({id:x.id,path:x.path,name:path.basename(x.path)||x.path,kind:x.kind,shelfId:ids.has(x.shelfId)?x.shelfId:'personal',lastUsed:Number.isFinite(x.lastUsed)&&x.lastUsed>=0?x.lastUsed:0,icon:ICONS.includes(x.icon)?x.icon:null,color:COLORS.includes(x.color)?x.color:null}));
+ const items=raw.items.filter(x=>x&&typeof x.id==='string'&&x.id.trim()&&!pinIds.has(x.id)&&typeof x.path==='string'&&path.isAbsolute(x.path)&&!x.path.includes('\0')&&['file','folder'].includes(x.kind)&&(pinIds.add(x.id),true)).map(x=>({id:x.id,path:x.path,name:path.basename(x.path)||x.path,kind:x.kind,shelfId:ids.has(x.shelfId)?x.shelfId:'personal',lastUsed:Number.isFinite(x.lastUsed)&&x.lastUsed>=0?x.lastUsed:0,icon:ICONS.includes(x.icon)?x.icon:null,color:COLORS.includes(x.color)?x.color:null}));
  return {version:3,theme:['paper','night'].includes(raw.theme)?raw.theme:'paper',backdrop:['lagoon','dusk','sand','forest'].includes(raw.backdrop)?raw.backdrop:'lagoon',nearCursor:raw.nearCursor===true,corner:CORNERS.includes(raw.corner)?raw.corner:'bottom-right',autoFold:raw.autoFold!==false,activeShelf:ids.has(raw.activeShelf)?raw.activeShelf:'personal',shelves,items};
 }
-function load(file){try{return validate(JSON.parse(fs.readFileSync(file,'utf8')));}catch(e){if(e.code==='ENOENT')return defaults();throw new Error('Shelf data could not be read. Your saved file has not been modified.',{cause:e});}}
+function recoveryCopy(file, bytes) {
+ const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 16);
+ const backup = file + '.recovery-' + digest;
+ const temp = backup + '.' + randomUUID();
+ try {
+  fs.writeFileSync(temp, bytes, {flag:'wx', mode:0o600});
+  // Publish only a complete copy, without replacing an existing file.
+  try {
+   fs.linkSync(temp, backup);
+  } catch (error) {
+   if (error.code !== 'EEXIST' || !fs.readFileSync(backup).equals(bytes)) throw error;
+  }
+ } finally {
+  try { fs.unlinkSync(temp); } catch {}
+ }
+ return path.basename(backup);
+}
+
+function load(file) {
+ let bytes;
+ try {
+  bytes = fs.readFileSync(file);
+ } catch (cause) {
+  if (cause.code === 'ENOENT') return defaults();
+  throw new Error('Shelf is read-only. Could not read shelf.json.', {cause});
+ }
+
+ let recovered;
+ try {
+  const raw = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(bytes));
+  if (raw && Object.hasOwn(raw, 'version') && ![1,2,3].includes(raw.version))
+   throw Error('Unsupported shelf version.');
+  const state = validate(raw);
+  const shelvesInvalid = raw.shelves === undefined ? raw.version === 3 :
+   !Array.isArray(raw.shelves) || raw.shelves.length !== state.shelves.length ||
+   !raw.shelves.some(s => s?.id === 'personal');
+  const orphan = state.items.length === raw.items.length && state.items.some((pin, index) => {
+   const original = raw.items[index];
+   return (raw.version === 3 || original.shelfId !== undefined) && original.shelfId !== pin.shelfId;
+  });
+  if (!shelvesInvalid && !orphan && state.items.length === raw.items.length) return state;
+  recovered = state;
+  throw Error('Invalid shelf or pin records.');
+ } catch (cause) {
+  let message = 'Shelf is read-only. Your saved file has not been modified.';
+  try {
+   message += ' Recovery copy beside shelf.json: ' + recoveryCopy(file, bytes);
+  } catch {
+   message += ' Could not create a recovery copy.';
+  }
+  throw Object.assign(new Error(message, {cause}), {recovered});
+ }
+}
 function save(file,state){fs.mkdirSync(path.dirname(file),{recursive:true});const tmp=file+'.tmp-'+randomUUID();try{fs.writeFileSync(tmp,JSON.stringify(state,null,2),{mode:0o600});fs.renameSync(tmp,file);}finally{try{fs.unlinkSync(tmp)}catch{}}}
 function shelf(state,id){const x=state.shelves.find(s=>s.id===id);if(!x)throw Error('Shelf not found');return x;}
 function pin(state,paths,stat=fs.statSync,shelfId=state.activeShelf){shelf(state,shelfId);let items=[...state.items],added=0,skipped=0;for(const raw of paths){if(typeof raw!=='string'||!path.isAbsolute(raw)||raw.length>32768){skipped++;continue;}const p=path.normalize(raw);if(items.some(x=>equivalent(x.path,p))){skipped++;continue;}try{const s=stat(p);if(!s.isFile()&&!s.isDirectory()){skipped++;continue;}items.push({id:randomUUID(),path:p,name:path.basename(p)||p,kind:s.isDirectory()?'folder':'file',shelfId,lastUsed:0,icon:null,color:null});added++;}catch{skipped++;}}return {state:{...state,items},added,skipped};}

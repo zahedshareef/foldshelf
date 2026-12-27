@@ -1,6 +1,16 @@
 const {app,BrowserWindow,screen,ipcMain,dialog,shell,Tray,Menu,nativeImage,globalShortcut,clipboard,safeStorage}=require('electron');
 const path=require('node:path'); const fs=require('node:fs'); const S=require('./store.cjs');const C=require('./clips.cjs');
 let win,tray,state,file,expanded=false,loadError='',displayId=null,quitting=false,collapseTimer,blurTimer,modalDepth=0,nativeDragging=false,clips=[],clipFile,clipError='',clipUnlocked=false,cursorMode=false;
+const removal=require('./removal.cjs');
+function resolveRemoval(){
+ try {
+  removal.recover(file,clipFile,loadError?null:state,clipUnlocked?safeStorage:null);
+ } catch {
+  clipUnlocked=false;
+  clipError=loadError='Shelf removal recovery is pending. Check secure storage and disk access, then restart FoldShelf. Editing is disabled.';
+  throw Error(loadError);
+ }
+}
 app.setName('FoldShelf');
 const lock=app.requestSingleInstanceLock();if(!lock)app.quit();else{app.on('second-instance',()=>setExpanded(true));app.whenReady().then(start);}
 function getDisplay(){return screen.getAllDisplays().find(d=>d.id===displayId)||screen.getPrimaryDisplay();}
@@ -16,12 +26,34 @@ function commitClips(next){if(clipError||!clipUnlocked)throw Error(clipError||'O
 function commit(next){if(loadError)throw Error(loadError);S.save(file,next);state=next;win.webContents.send('shelf:state',snapshot());return snapshot();}
 function validateSender(event){if(event.sender!==win.webContents||event.senderFrame!==event.sender.mainFrame)throw Error('Invalid sender');}
 function handle(name,fn){ipcMain.handle('shelf:'+name,async(e,...args)=>{validateSender(e);try{return {ok:true,value:await fn(...args)}}catch(err){return {ok:false,error:err.message||String(err)}}});}
-function start(){file=path.join(app.getPath('userData'),'shelf.json');try{state=S.load(file)}catch(e){state=S.defaults();loadError=e.message;}
-clipFile=path.join(app.getPath('userData'),'clips.encrypted.json');try{clipUnlocked=!!safeStorage?.isEncryptionAvailable()&&!(process.platform==='linux'&&safeStorage?.getSelectedStorageBackend?.()==='basic_text');if(clipUnlocked)clips=C.load(clipFile,safeStorage);else if(fs.existsSync(clipFile))clipError='Secure storage is unavailable; existing snippets are untouched.'}catch(e){clipError=e.message;clipUnlocked=false}
+function registerShelfShortcut(){
+ try {
+  if(globalShortcut.register('CommandOrControl+Shift+Space',()=>setExpanded(!expanded,state.nearCursor)))return;
+ } catch {
+  // Native registration can throw as well as return false.
+ }
+ const mac=process.platform==='darwin';
+ const key=mac?'Command':'Ctrl';
+ const location=mac?'menu bar':'system tray';
+ win.once('ready-to-show',()=>{
+  dialog.showMessageBox({
+   type:'warning',
+   title:'FoldShelf',
+   message:key+'+Shift+Space is unavailable',
+   detail:'Another app may be using this shortcut. Open the FoldShelf menu in the '+location+' and choose “Open / close shelf”, or click the folded corner. To retry, free the shortcut and restart FoldShelf.',
+   buttons:['OK']
+  }).catch(()=>tray.setToolTip('FoldShelf — shortcut unavailable. Use the tray menu to open the shelf.'));
+ });
+}
+function start(){file=path.join(app.getPath('userData'),'shelf.json');try{state=S.load(file)}catch(e){state=e.recovered??S.defaults();loadError=e.message;}
+clipFile=path.join(app.getPath('userData'),'clips.encrypted.json');
+try{clipUnlocked=!!safeStorage?.isEncryptionAvailable()&&!(process.platform==='linux'&&safeStorage?.getSelectedStorageBackend?.()==='basic_text')}catch{clipUnlocked=false}
+try{resolveRemoval();if(clipUnlocked)clips=C.load(clipFile,safeStorage);else if(fs.existsSync(clipFile))clipError='Secure storage is unavailable; existing snippets are untouched.'}catch(e){clipError=e.message;clipUnlocked=false}
 win=new BrowserWindow({...S.bounds(getDisplay().workArea,state.corner,false),show:false,icon:path.join(__dirname,'icon.png'),frame:false,transparent:true,backgroundColor:'#00000000',resizable:false,movable:false,alwaysOnTop:true,skipTaskbar:true,hasShadow:false,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true}});
 win.setAlwaysOnTop(true,'floating');win.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:false});win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());win.webContents.session.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
 win.on('blur',scheduleAutoFold);win.on('focus',()=>clearTimeout(blurTimer));win.loadFile(path.join(__dirname,'index.html'));win.once('ready-to-show',()=>win.showInactive());win.on('close',e=>{if(!quitting){e.preventDefault();setExpanded(false)}});
-const icon=nativeImage.createFromPath(path.join(__dirname,process.platform==='darwin'?'tray.png':'icon.png'));if(process.platform==='darwin')icon.setTemplateImage(true);tray=new Tray(icon.resize({width:process.platform==='darwin'?18:24,height:process.platform==='darwin'?18:24}));tray.setToolTip('FoldShelf');tray.setContextMenu(Menu.buildFromTemplate([{label:'Open / close shelf',click:()=>setExpanded(!expanded)},{label:'Move to current display',click:()=>{displayId=screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;setExpanded(expanded)}},{type:'separator'},{label:'Quit FoldShelf',click:()=>{quitting=true;app.quit()}}]));tray.on('click',()=>setExpanded(!expanded));globalShortcut.register('CommandOrControl+Shift+Space',()=>setExpanded(!expanded,state.nearCursor));
+const icon=nativeImage.createFromPath(path.join(__dirname,process.platform==='darwin'?'tray.png':'icon.png'));if(process.platform==='darwin')icon.setTemplateImage(true);tray=new Tray(icon.resize({width:process.platform==='darwin'?18:24,height:process.platform==='darwin'?18:24}));tray.setToolTip('FoldShelf');tray.setContextMenu(Menu.buildFromTemplate([{label:'Open / close shelf',click:()=>setExpanded(!expanded)},{label:'Move to current display',click:()=>{displayId=screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id;setExpanded(expanded)}},{type:'separator'},{label:'Quit FoldShelf',click:()=>{quitting=true;app.quit()}}]));tray.on('click',()=>setExpanded(!expanded));
+registerShelfShortcut();
 screen.on('display-removed',()=>setExpanded(expanded,cursorMode));screen.on('display-metrics-changed',()=>setExpanded(expanded,cursorMode));
 handle('get',snapshot);
 handle('appearance',details=>{const next={...state,theme:details?.theme==='night'?'night':'paper',backdrop:['lagoon','dusk','sand','forest'].includes(details?.backdrop)?details.backdrop:state.backdrop,nearCursor:details?.nearCursor===true};return commit(next)});
@@ -30,10 +62,36 @@ handle('saveClip',data=>commitClips(C.upsert(clips,data,state.shelves)));
 handle('deleteClip',id=>commitClips(C.remove(clips,id)));
 handle('copyClip',(id,line)=>{const clip=C.find(clips,id);if(line!==undefined&&(!Number.isInteger(line)||line<0||line>=clip.text.split(/\r?\n/).length))throw Error('Invalid line');const text=line===undefined?clip.text:clip.text.split(/\r?\n/)[line];clipboard.writeText(text);commitClips(C.markUsed(clips,id));return true});
 
-handle('selectShelf',id=>commit(S.selectShelf(state,id)));
+handle('selectShelf',id=>{
+ const next=S.selectShelf(state,id);
+ if(!loadError)return commit(next);
+ state=next;
+ win.webContents.send('shelf:state',snapshot());
+ return snapshot();
+});
 handle('createShelf',details=>commit(S.createShelf(state,details)));
 handle('editShelf',(id,details)=>commit(S.editShelf(state,id,details)));
-handle('removeShelf',id=>{const next=S.removeShelf(state,id);if(clipError||(!clipUnlocked&&fs.existsSync(clipFile)))throw Error('Unlock saved snippets before removing a shelf');if(clips.some(c=>c.shelfId===id))commitClips(C.relocate(clips,id));return commit(next)});
+handle('removeShelf',id=>{
+ if(loadError)throw Error(loadError);
+ const next=S.removeShelf(state,id);
+ if(clipError||(!clipUnlocked&&fs.existsSync(clipFile)))throw Error('Unlock saved snippets before removing a shelf');
+ if(!clips.some(c=>c.shelfId===id))return commit(next);
+ try {
+  clips=removal.remove(file,clipFile,id,state,next,clips,safeStorage);
+ } catch(error) {
+  try {resolveRemoval()} catch(recoveryError) {
+   win.webContents.send('shelf:state',snapshot());
+   throw recoveryError;
+  }
+  throw error;
+ }
+ state=next;
+ try {resolveRemoval()} catch {
+  clipError=loadError='Shelf removed. Cleanup is pending. Restart FoldShelf before editing.';
+ }
+ win.webContents.send('shelf:state',snapshot());
+ return snapshot();
+});
 handle('moveTo',(id,target,before)=>commit(S.moveTo(state,id,target,before)));
 handle('customizePin',(id,details)=>commit(S.customizePin(state,id,details)));
 handle('thumbnail',async id=>{const item=itemFor(id);if(item.kind!=='file'||!fs.existsSync(item.path))return null;
